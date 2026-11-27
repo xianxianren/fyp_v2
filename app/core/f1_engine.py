@@ -8,12 +8,12 @@ from typing import Literal
 
 import numpy as np
 
-from app.core.filters import OneEuroAngleRad, OneEuroPoint2D
+from app.core.filters import OneEuroPoint2D, OneEuroVector3D
 from app.core.geometry import (
     DepthBand,
     ShelfPlaneMapper,
-    compute_cone_dot_weights,
-    compute_spotlight_dot_weights,
+    compute_3d_beam_dot_weights,
+    project_3d_gaze_beam,
 )
 from app.core.staff_filter import StaffFilter
 from app.core.store_schema import (
@@ -53,6 +53,9 @@ class DotVisualState:
     pulse_remaining_s: float
     pick_ups: int
     put_backs: int
+    total_dwell_s: float = 0.0
+    lookers_count: int = 0
+    heat_norm: float = 0.0
 
 
 @dataclass
@@ -69,6 +72,9 @@ class ActorRenderState:
     gaze_mode: GazeMode
     gaze_tier: str
     gaze_origin_xy: tuple[float, float]
+    gaze_target_xy: tuple[float, float]
+    gaze_disk_r_px: float
+    gaze_xyz: tuple[float, float, float]
     gaze_heading_rad: float
     cone_half_angle_rad: float
     cone_reach_px: float
@@ -109,6 +115,7 @@ class _TrackMemory:
     prev_vel_t: float | None = None
     smoothed_vel_px_s: float = 0.0
     max_body_span_px: float = 1.0
+    max_shoulder_span_px: float = 38.0
     depth_band: DepthBand = "FAR"
     action_state: ActionState = "PASSING"
     action_hold_until_t: float = 0.0
@@ -118,7 +125,7 @@ class _TrackMemory:
     torso_hex: str = "#64748B"
 
     origin_filter: OneEuroPoint2D = field(default_factory=OneEuroPoint2D)
-    angle_filter: OneEuroAngleRad = field(default_factory=OneEuroAngleRad)
+    gaze3d_filter: OneEuroVector3D = field(default_factory=OneEuroVector3D)
 
     # Per-(customer, dot_id) state
     dot_charges: dict[str, float] = field(default_factory=dict)
@@ -316,6 +323,9 @@ class ShelfAnalyticsEngine:
                         gaze_mode="IDLE",
                         gaze_tier="Excluded",
                         gaze_origin_xy=center_xy,
+                        gaze_target_xy=center_xy,
+                        gaze_disk_r_px=0.0,
+                        gaze_xyz=(0.0, 0.0, -1.0),
                         gaze_heading_rad=0.0,
                         cone_half_angle_rad=math.radians(params.cone_half_angle_deg),
                         cone_reach_px=params.vision_reach_px,
@@ -353,6 +363,9 @@ class ShelfAnalyticsEngine:
                         gaze_mode="IDLE",
                         gaze_tier="Out-of-Buffer",
                         gaze_origin_xy=center_xy,
+                        gaze_target_xy=center_xy,
+                        gaze_disk_r_px=0.0,
+                        gaze_xyz=(0.0, 0.0, -1.0),
                         gaze_heading_rad=0.0,
                         cone_half_angle_rad=math.radians(params.cone_half_angle_deg),
                         cone_reach_px=params.vision_reach_px,
@@ -368,28 +381,39 @@ class ShelfAnalyticsEngine:
                 )
                 continue
 
-            # Step 3: 3-Tier Gaze + Shoulder Chirality (Cone vs Shelf Spotlight vs Away)
-            gaze_mode, gaze_tier, raw_origin, raw_theta = self._estimate_gaze(
-                raw.bbox_xyxy, kp_xy, kp_cf, params.kp_conf
+            # Update per-track full frontal/back shoulder span reference for 3D Z-rotation estimation
+            if len(kp_cf) > 6 and float(kp_cf[5]) >= params.kp_conf and float(kp_cf[6]) >= params.kp_conf:
+                obs_sh_w = abs(float(kp_xy[5, 0]) - float(kp_xy[6, 0]))
+                mem.max_shoulder_span_px = max(mem.max_shoulder_span_px * 0.995, obs_sh_w, 0.22 * (y2 - y1), 34.0)
+            else:
+                mem.max_shoulder_span_px = max(mem.max_shoulder_span_px, 0.22 * (y2 - y1), 34.0)
+
+            # Step 3: Roll-Invariant 3D Gaze Vector (gx, gy, gz) + Continuous 3D Cone Projection
+            gaze_tier, raw_origin, raw_gxyz = self._estimate_gaze_3d(
+                raw.bbox_xyxy, kp_xy, kp_cf, params.kp_conf, mem.max_shoulder_span_px
             )
             smooth_origin = mem.origin_filter.update(raw_origin[0], raw_origin[1], timestamp_s)
-            smooth_theta = mem.angle_filter.update(raw_theta, timestamp_s)
+            smooth_gxyz = mem.gaze3d_filter.update(raw_gxyz[0], raw_gxyz[1], raw_gxyz[2], timestamp_s)
+            gx, gy, gz = smooth_gxyz
+            smooth_theta = math.atan2(gy, gx) if math.hypot(gx, gy) > 1e-3 else -math.pi / 2.0
 
-            # Perspective-scaled spotlight & reach sizes using planar homography
+            # Perspective-scaled minimum spotlight radius using planar homography
             px_per_cm = mapper.local_px_per_cm(smooth_origin[0], smooth_origin[1])
-            spot_rx = float(np.clip(32.0 * px_per_cm, 42.0, 140.0))
-            spot_ry = float(np.clip(26.0 * px_per_cm, 36.0, 115.0))
+            min_spot_r = float(np.clip(28.0 * px_per_cm, 38.0, 120.0))
             cone_half_rad = math.radians(params.cone_half_angle_deg)
 
-            # Compute per-dot gaze weights
-            if len(dots_cfg) == 0 or gaze_mode == "AWAY":
+            if gz < -0.78:
+                gaze_mode: GazeMode = "AWAY"
+                target_xy = smooth_origin
+                disk_r_px = min_spot_r
                 weights = np.zeros((len(dots_cfg),), dtype=np.float32)
-            elif gaze_mode == "SPOTLIGHT":
-                weights = compute_spotlight_dot_weights(smooth_origin, spot_rx, spot_ry, dots_xy)
             else:
-                weights = compute_cone_dot_weights(
-                    smooth_origin, smooth_theta, cone_half_rad, params.vision_reach_px, dots_xy
+                target_xy, disk_r_px, z_gain = project_3d_gaze_beam(
+                    smooth_origin, smooth_gxyz, cone_half_rad, params.vision_reach_px, min_spot_r
                 )
+                d_oc = math.hypot(target_xy[0] - smooth_origin[0], target_xy[1] - smooth_origin[1])
+                gaze_mode = "SPOTLIGHT" if d_oc <= (disk_r_px + 1.0) else "CONE"
+                weights = compute_3d_beam_dot_weights(smooth_origin, target_xy, disk_r_px, z_gain, dots_xy)
 
             # Mask out occluded dots & apply browse-band distance factor
             band_factor = 1.0 if depth_band == "REACH" else 0.65
@@ -475,10 +499,13 @@ class ShelfAnalyticsEngine:
                     gaze_mode=gaze_mode,
                     gaze_tier=gaze_tier,
                     gaze_origin_xy=smooth_origin,
+                    gaze_target_xy=target_xy,
+                    gaze_disk_r_px=disk_r_px,
+                    gaze_xyz=smooth_gxyz,
                     gaze_heading_rad=smooth_theta,
                     cone_half_angle_rad=cone_half_rad,
                     cone_reach_px=params.vision_reach_px,
-                    spotlight_rx_ry=(spot_rx, spot_ry),
+                    spotlight_rx_ry=(disk_r_px, disk_r_px),
                     palms_xy=palms_xy,
                     keypoints_xy=kp_xy,
                     keypoints_conf=kp_cf,
@@ -500,6 +527,7 @@ class ShelfAnalyticsEngine:
             if self.focused_track_id is not None and self.focused_track_id in seen_ids
             else None
         )
+        max_dwell_ref = max(max(self._dot_total_dwell_s.values(), default=0.0), 5.0)
         for idx, d in enumerate(dots_cfg):
             did = d.dot_id
             if focused_mem is not None and not focused_mem.is_staff:
@@ -515,6 +543,9 @@ class ShelfAnalyticsEngine:
                 )
             ev_name, ev_t = self._dot_last_event.get(did, ("", -99.0))
             pulse_rem = max(0.0, 1.5 - (timestamp_s - ev_t))
+            tot_dwell = self._dot_total_dwell_s.get(did, 0.0)
+            look_cnt = len(self._dot_lookers.get(did, set()))
+            heat_norm = float(np.clip(tot_dwell / max_dwell_ref, 0.0, 1.0))
             dot_renders.append(
                 DotVisualState(
                     dot_id=did,
@@ -527,6 +558,9 @@ class ShelfAnalyticsEngine:
                     pulse_remaining_s=pulse_rem,
                     pick_ups=self._dot_pickups.get(did, 0),
                     put_backs=self._dot_putbacks.get(did, 0),
+                    total_dwell_s=tot_dwell,
+                    lookers_count=look_cnt,
+                    heat_norm=heat_norm,
                 )
             )
 
@@ -610,81 +644,134 @@ class ShelfAnalyticsEngine:
         return (0.5 * (x1 + x2), float(y2))
 
     @staticmethod
-    def _estimate_gaze(
+    def _estimate_gaze_3d(
         bbox_xyxy: tuple[float, float, float, float],
         kp_xy: np.ndarray,
         kp_cf: np.ndarray,
         kp_thresh: float,
-    ) -> tuple[GazeMode, str, tuple[float, float], float]:
-        """3-Tier Gaze Fallback + Shoulder Chirality (Facing Shelf Spotlight vs Side Cone vs Away)."""
+        ref_sh_w: float,
+    ) -> tuple[str, tuple[float, float], tuple[float, float, float]]:
+        """Estimate roll-invariant 3D unit gaze vector `(gx, gy, gz)` and stable head origin.
+
+        Coordinate convention:
+          +x = image right, +y = image down, +z = into shelf (away from camera), -z = toward camera.
+        """
         x1, y1, x2, y2 = bbox_xyxy
+        box_h = max(y2 - y1, 40.0)
         has = lambda idx: len(kp_cf) > idx and float(kp_cf[idx]) >= kp_thresh
 
         sh_both = has(5) and has(6)
         dx_sh = (float(kp_xy[5, 0]) - float(kp_xy[6, 0])) if sh_both else 0.0
+        w_sh = max(ref_sh_w, abs(dx_sh), 0.22 * box_h, 34.0)
+        # COCO chirality: dx_sh > 0 -> chest faces camera (-z); dx_sh < 0 -> back faces camera (+z into shelf)
+        z_torso = float(np.clip(-dx_sh / w_sh, -1.0, 1.0)) if sh_both else 0.25
 
-        # Check Shoulder Chirality:
-        # COCO: facing camera -> left_shoulder(5).x > right_shoulder(6).x (dx_sh > 0)
-        #       facing shelf (back to camera) -> left_shoulder(5).x < right_shoulder(6).x (dx_sh < 0)
-        if sh_both and dx_sh < -8.0 and not (has(1) and has(2)):
-            # Customer's back faces the camera -> directly facing into the shelf!
-            sh_mid_x = 0.5 * (float(kp_xy[5, 0]) + float(kp_xy[6, 0]))
-            sh_mid_y = 0.5 * (float(kp_xy[5, 1]) + float(kp_xy[6, 1]))
-            sh_span = max(abs(dx_sh), 24.0)
-            # Project spotlight at eye/head height slightly above shoulders, nudged toward visible ear
-            ear_shift = 0.0
-            if has(3) and not has(4):
-                ear_shift = -0.25 * sh_span
-            elif has(4) and not has(3):
-                ear_shift = +0.25 * sh_span
-            origin = (sh_mid_x + ear_shift, sh_mid_y - 0.55 * sh_span)
-            return ("SPOTLIGHT", "T3:Shelf-Facing", origin, -math.pi / 2.0)
-
-        # Facing directly toward the camera (back turned to the shelf behind them)
-        if sh_both and dx_sh > 14.0 and has(0) and has(1) and has(2):
-            eye_mid_x = 0.5 * (float(kp_xy[1, 0]) + float(kp_xy[2, 0]))
-            eye_span = max(abs(float(kp_xy[1, 0]) - float(kp_xy[2, 0])), 8.0)
-            nose_offset = abs(float(kp_xy[0, 0]) - eye_mid_x)
-            # Symmetric frontal face looking straight at camera lens -> back is to shelf
-            if nose_offset < 0.38 * eye_span:
-                return ("AWAY", "T1:Back-to-Shelf", (float(kp_xy[0, 0]), float(kp_xy[0, 1])), math.pi / 2.0)
-
-        # Tier 1: Nose + Eyes (angled / 3-quarter face view)
+        # Stable rotation-invariant head origin (never scaled by foreshortened |dx_sh|!)
         if has(0) and (has(1) or has(2)):
-            nose = kp_xy[0]
-            eyes = [kp_xy[i] for i in (1, 2) if has(i)]
-            ears = [kp_xy[i] for i in (3, 4) if has(i)]
-            anchor = np.mean(ears if ears else eyes, axis=0)
-            vx = float(nose[0] - anchor[0])
-            vy = float(nose[1] - anchor[1])
-            if math.hypot(vx, vy) >= 3.0:
-                return ("CONE", "T1:Face", (float(nose[0]), float(nose[1])), math.atan2(vy, vx))
-
-        # Tier 2: Nose + Ear OR Ear + Shoulders (side-profile browsing!)
-        if has(0) and (has(3) or has(4)):
-            nose = kp_xy[0]
-            ear = kp_xy[3] if has(3) else kp_xy[4]
-            vx, vy = float(nose[0] - ear[0]), float(nose[1] - ear[1])
-            if math.hypot(vx, vy) >= 3.0:
-                return ("CONE", "T2:Profile", (float(nose[0]), float(nose[1])), math.atan2(vy, vx))
-
-        if (has(3) or has(4)) and sh_both:
-            sh_mid = 0.5 * (kp_xy[5] + kp_xy[6])
-            ear = kp_xy[3] if has(3) else kp_xy[4]
-            # If only left_ear(3) visible while side-on, person faces left/into-shelf; right_ear(4) -> right/into-shelf
-            horiz = -1.0 if (has(3) and not has(4)) else (1.0 if (has(4) and not has(3)) else 0.0)
-            theta = math.atan2(-0.35, horiz) if horiz != 0.0 else -math.pi / 2.0
-            return ("CONE", "T2:Ear+Shoulders", (float(ear[0]), float(ear[1])), theta)
-
-        # Tier 3: Shoulders / Upper-Body Fallback (Never-drop safeguard)
-        if sh_both:
+            vis_eyes = [kp_xy[i] for i in (1, 2) if has(i)]
+            eye_c = np.mean(vis_eyes, axis=0)
+            origin = (float(0.55 * kp_xy[0, 0] + 0.45 * eye_c[0]), float(0.40 * kp_xy[0, 1] + 0.60 * eye_c[1]))
+        elif has(0):
+            origin = (float(kp_xy[0, 0]), float(kp_xy[0, 1]))
+        elif has(3) or has(4):
+            vis_ears = [kp_xy[i] for i in (3, 4) if has(i)]
+            ear_c = np.mean(vis_ears, axis=0)
+            origin = (float(ear_c[0]), float(ear_c[1]))
+        elif sh_both:
             sh_mid_x = 0.5 * (float(kp_xy[5, 0]) + float(kp_xy[6, 0]))
             sh_mid_y = 0.5 * (float(kp_xy[5, 1]) + float(kp_xy[6, 1]))
-            head_est = (sh_mid_x, sh_mid_y - 0.45 * max(abs(dx_sh), 22.0))
-            return ("SPOTLIGHT", "T3:Shoulders", head_est, -math.pi / 2.0)
+            if has(11) and has(12):
+                hip_mid_y = 0.5 * (float(kp_xy[11, 1]) + float(kp_xy[12, 1]))
+                torso_h = max(hip_mid_y - sh_mid_y, 0.28 * box_h)
+            else:
+                torso_h = 0.34 * box_h
+            origin = (sh_mid_x, sh_mid_y - 0.44 * torso_h)
+        else:
+            origin = (0.5 * (x1 + x2), y1 + 0.15 * box_h)
 
-        head_fallback = (0.5 * (x1 + x2), y1 + 0.16 * (y2 - y1))
-        return ("SPOTLIGHT", "T3:Box-Head", head_fallback, -math.pi / 2.0)
+        # Tier 1: Nose + Both Eyes (frontal / 3-quarter view in front hemisphere, de-rolled around Z-axis!)
+        if has(0) and has(1) and has(2) and (not sh_both or dx_sh >= -6.0):
+            eye_vec = kp_xy[1] - kp_xy[2]  # left_eye(1) - right_eye(2) points +x when facing camera
+            d_eye = float(np.linalg.norm(eye_vec))
+            if d_eye >= 4.0 and float(eye_vec[0]) > -0.25 * d_eye:
+                ux, uy = float(eye_vec[0]) / d_eye, float(eye_vec[1]) / d_eye
+            else:
+                d_eye = max(d_eye, 8.0)
+                ux, uy = 1.0, 0.0
+            # Forehead-to-chin axis (+90 deg clockwise from eye-right vector)
+            vx_dn, vy_dn = -uy, ux
+
+            eye_mid = 0.5 * (kp_xy[1] + kp_xy[2])
+            rel = kp_xy[0] - eye_mid
+            lat_px = float(rel[0] * ux + rel[1] * uy)
+            vert_px = float(rel[0] * vx_dn + rel[1] * vy_dn)
+
+            yaw = math.atan2(lat_px, 0.52 * max(d_eye, 6.0))
+            if has(3) and has(4):
+                ear_vec = kp_xy[3] - kp_xy[4]
+                d_ear = float(np.linalg.norm(ear_vec))
+                if d_ear >= 8.0:
+                    ear_mid = 0.5 * (kp_xy[3] + kp_xy[4])
+                    rel_ear = kp_xy[0] - ear_mid
+                    lat_ear = float(rel_ear[0] * ux + rel_ear[1] * uy)
+                    yaw_ear = math.atan2(lat_ear, 0.65 * d_ear)
+                    yaw = 0.55 * yaw + 0.45 * yaw_ear
+            elif has(3) and not has(4) and yaw < 0.15:
+                # Only left ear visible -> head turned significantly toward image-left (-x)
+                yaw = min(yaw, -0.95)
+            elif has(4) and not has(3) and yaw > -0.15:
+                # Only right ear visible -> head turned significantly toward image-right (+x)
+                yaw = max(yaw, 0.95)
+
+            # Subtract anatomical nose drop below eye-line so horizontal look gives pitch = 0 (not pointing down!)
+            head_scale = max(d_eye, 0.28 * w_sh, 12.0)
+            neutral_drop = 0.58 * head_scale
+            pitch = float(np.clip((vert_px - neutral_drop) / (0.90 * head_scale), -0.50, 0.50))
+
+            # Map de-rolled head orientation back to image axes
+            gx_local = math.sin(yaw) * math.cos(pitch)
+            gy_local = math.sin(pitch)
+            gz = -math.cos(yaw) * math.cos(pitch)
+            # Rotate local (gx_local, gy_local) only for mild pitch; horizontal gaze stays world-aligned
+            gx = gx_local
+            gy = gy_local
+            tier = "T1:Back-to-Shelf" if gz < -0.78 else "T1:3D-Face"
+            return (tier, origin, (gx, gy, gz))
+
+        # Tier 2: Side-Profile / Angled Transition (Nose + 1 Eye or Ear)
+        if has(0) and (has(1) or has(2) or has(3) or has(4)):
+            ears = [kp_xy[i] for i in (3, 4) if has(i)]
+            eyes = [kp_xy[i] for i in (1, 2) if has(i)]
+            anchor = np.mean(ears if ears else eyes, axis=0)
+            dx = float(kp_xy[0, 0] - anchor[0])
+            if abs(dx) < 2.0:
+                sign_x = -1.0 if (has(3) and not has(4)) else (1.0 if (has(4) and not has(3)) else 1.0)
+            else:
+                sign_x = -1.0 if dx < 0.0 else 1.0
+
+            head_len = max(abs(dx), 0.28 * w_sh, 16.0)
+            # Ear/eye-to-nose neutral vertical offset in profile is near zero (~0.08 * head_len)
+            gy = float(np.clip((float(kp_xy[0, 1] - anchor[1]) - 0.08 * head_len) / (1.25 * head_len), -0.48, 0.48))
+            gz = float(np.clip(z_torso, -0.45, 0.85))
+            gx = sign_x * math.sqrt(max(0.04, 1.0 - gy * gy - gz * gz))
+            return ("T2:3D-Profile", origin, (gx, gy, gz))
+
+        # Tier 3: Back-to-Camera / Shelf-Facing Hemisphere (+Z into shelf, with ear-turn yaw cue)
+        gx_hint = 0.0
+        if has(3) and not has(4):
+            gx_hint = -0.55  # Left ear exposed to camera -> turned toward image-left
+        elif has(4) and not has(3):
+            gx_hint = +0.55  # Right ear exposed to camera -> turned toward image-right
+        elif has(3) and has(4) and sh_both:
+            ear_mid_x = 0.5 * (float(kp_xy[3, 0]) + float(kp_xy[4, 0]))
+            sh_mid_x = 0.5 * (float(kp_xy[5, 0]) + float(kp_xy[6, 0]))
+            gx_hint = float(np.clip((ear_mid_x - sh_mid_x) / (0.45 * w_sh), -0.45, 0.45))
+
+        gz_pos = max(0.30, z_torso) if (sh_both and dx_sh < 4.0) else 0.85
+        gy_lvl = -0.04
+        norm = math.sqrt(gx_hint * gx_hint + gy_lvl * gy_lvl + gz_pos * gz_pos)
+        tier_lbl = "T3:Shelf-Facing" if (sh_both and dx_sh < -6.0) else "T3:Shoulders"
+        return (tier_lbl, origin, (gx_hint / norm, gy_lvl / norm, gz_pos / norm))
 
     @staticmethod
     def _compute_virtual_palms(

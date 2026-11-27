@@ -98,7 +98,7 @@ class F1VideoWorker(QtCore.QThread):
             frame,
             conf=0.32,
             imgsz=960,
-            half=self._use_half,
+            quantize="fp16" if self._use_half else None,
             device=0 if self._use_half else "cpu",
             verbose=False,
         )
@@ -231,7 +231,7 @@ class F1VideoWorker(QtCore.QThread):
                     tracker="botsort.yaml",
                     conf=params.pose_conf,
                     max_det=params.max_det,
-                    half=self._use_half,
+                    quantize="fp16" if self._use_half else None,
                     device=0 if self._use_half else "cpu",
                     classes=[0],
                     verbose=False,

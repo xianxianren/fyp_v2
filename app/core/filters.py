@@ -89,3 +89,21 @@ class OneEuroAngleRad:
         self._theta_prev = theta_hat
         self._dtheta_prev = dtheta_hat
         return theta_hat
+
+
+class OneEuroVector3D:
+    """Singularity-free 3D unit vector 1-Euro filter for smooth rotation across the Z-axis."""
+
+    def __init__(self, min_cutoff: float = 1.3, beta: float = 0.12, d_cutoff: float = 1.0) -> None:
+        self._fx = OneEuroFilter1D(min_cutoff=min_cutoff, beta=beta, d_cutoff=d_cutoff)
+        self._fy = OneEuroFilter1D(min_cutoff=min_cutoff, beta=beta, d_cutoff=d_cutoff)
+        self._fz = OneEuroFilter1D(min_cutoff=min_cutoff, beta=beta, d_cutoff=d_cutoff)
+
+    def update(self, gx: float, gy: float, gz: float, t: float) -> tuple[float, float, float]:
+        sx = self._fx.update(gx, t)
+        sy = self._fy.update(gy, t)
+        sz = self._fz.update(gz, t)
+        norm = math.sqrt(sx * sx + sy * sy + sz * sz)
+        if norm <= 1e-6:
+            return (0.0, 0.0, 1.0)
+        return (sx / norm, sy / norm, sz / norm)

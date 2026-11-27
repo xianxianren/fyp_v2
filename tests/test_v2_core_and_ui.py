@@ -52,6 +52,55 @@ def test_one_euro_angle_wraparound() -> None:
     assert abs(a2) > 2.8
 
 
+def test_z_axis_roll_invariance_and_3d_cone_continuity() -> None:
+    """Verify head roll around Z-axis produces no false downward/sideways cone, and 3D yaw across Z is smooth."""
+    bbox = (440.0, 160.0, 560.0, 520.0)
+    kp_cf = np.full((17,), 0.90, dtype=np.float32)
+
+    # 1. Frontal face rolled 35 degrees around Z-axis -> must stay AWAY (gx ~ 0, gy ~ 0, gz < -0.78)
+    phi = math.radians(35.0)
+    cx, cy = 500.0, 210.0
+    ux, uy = math.cos(phi), math.sin(phi)
+    vx, vy = -uy, ux
+    kp_roll = np.zeros((17, 2), dtype=np.float32)
+    kp_roll[1] = [cx + 20.0 * ux, cy + 20.0 * uy]  # left_eye
+    kp_roll[2] = [cx - 20.0 * ux, cy - 20.0 * uy]  # right_eye
+    kp_roll[0] = [cx + 22.0 * vx, cy + 22.0 * vy]  # nose along forehead->chin perpendicular
+    kp_roll[5] = [540.0, 275.0]
+    kp_roll[6] = [460.0, 275.0]
+    kp_cf_front = kp_cf.copy()
+    kp_cf_front[3:5] = 0.05
+    tier, _, (gx, gy, gz) = ShelfAnalyticsEngine._estimate_gaze_3d(bbox, kp_roll, kp_cf_front, 0.20, 80.0)
+    assert tier == "T1:Back-to-Shelf"
+    assert abs(gx) < 0.15 and abs(gy) < 0.20 and gz < -0.78
+
+    # 2. Turning head 55 deg right while facing camera -> horizontal right cone (NOT pointing down at chest!)
+    kp_turn_r = np.zeros((17, 2), dtype=np.float32)
+    kp_turn_r[1] = [512.0, 210.0]
+    kp_turn_r[2] = [490.0, 210.0]
+    kp_turn_r[0] = [518.0, 224.0]  # Nose shifted right (+17px) AND naturally lower (+14px) than eyes
+    kp_turn_r[5] = [535.0, 275.0]
+    kp_turn_r[6] = [465.0, 275.0]
+    _, _, (gx_r, gy_r, gz_r) = ShelfAnalyticsEngine._estimate_gaze_3d(bbox, kp_turn_r, kp_cf_front, 0.20, 80.0)
+    assert gx_r > 0.65 and abs(gy_r) < 0.25 and gz_r > -0.78
+
+    # 3. Turning smoothly across +Z into shelf: Left-angled -> Straight into shelf -> Right-angled
+    xs_projected: list[float] = []
+    for sh_dx, l_ear_cf, r_ear_cf in [(-55.0, 0.9, 0.05), (-80.0, 0.85, 0.85), (-55.0, 0.05, 0.9)]:
+        kp_back = np.zeros((17, 2), dtype=np.float32)
+        cf_back = np.full((17,), 0.05, dtype=np.float32)
+        kp_back[3] = [484.0, 210.0]
+        kp_back[4] = [516.0, 210.0]
+        cf_back[3], cf_back[4] = l_ear_cf, r_ear_cf
+        kp_back[5] = [500.0 + 0.5 * sh_dx, 275.0]
+        kp_back[6] = [500.0 - 0.5 * sh_dx, 275.0]
+        cf_back[5] = cf_back[6] = 0.90
+        _, orig, gxyz = ShelfAnalyticsEngine._estimate_gaze_3d(bbox, kp_back, cf_back, 0.20, 80.0)
+        assert gxyz[2] > 0.30  # Positive Z into shelf
+        xs_projected.append(orig[0] + 200.0 * gxyz[0])
+    assert xs_projected[0] < 450.0 < xs_projected[1] < 550.0 < xs_projected[2]
+
+
 def test_shelf_homography_and_floor_bands() -> None:
     cfg = build_default_preset("7-Eleven")
     mapper = ShelfPlaneMapper(cfg.shelves[0], 1280, 720)
@@ -90,6 +139,8 @@ def test_f1_engine_aruco_staff_gaze_ring_pickup_putback_and_handover(tmp_path: P
     assert snap.pickups_count >= 2
     assert snap.putbacks_count >= 1
     assert len(snap.leaderboard) > 0
+    assert max(d.heat_norm for d in res.dots) == 1.0
+    assert any(d.lookers_count == 0 and d.heat_norm < 0.20 for d in res.dots)
 
     csv_out = export_analytics_csv(snap, tmp_path / "report.csv")
     assert csv_out.exists() and csv_out.stat().st_size > 120
@@ -136,7 +187,7 @@ def test_yolo11n_pose_cuda_single_frame_smoke() -> None:
         tracker="botsort.yaml",
         conf=0.25,
         max_det=25,
-        half=use_half,
+        quantize="fp16" if use_half else None,
         device=0 if use_half else "cpu",
         verbose=False,
     )
@@ -179,7 +230,11 @@ def test_pyside6_main_window_offscreen_end_to_end() -> None:
     app.processEvents()
     assert win.config.preset_brand == "7-Eleven"
 
-    # Exercise QPainter offscreen grab
+    # Cycle overlays into Cumulative Shelf Attention Heat mode and exercise QPainter grab
+    win.tab1.btn_overlays.click()
+    app.processEvents()
+    assert win.tab1.canvas.overlay_mode == "shelf_heat"
+
     shot = win.grab()
     assert not shot.isNull()
 

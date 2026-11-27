@@ -10,6 +10,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from app.core.f1_engine import ActorRenderState, DotVisualState, FrameProcessResult
+from app.core.geometry import build_3d_beam_polygon_px
 from app.ui import theme
 
 
@@ -37,7 +38,7 @@ class F1VideoCanvas(QtWidgets.QWidget):
         self.setMouseTracking(True)
 
         self.tool_mode: CanvasToolMode = "inspect"
-        self.overlay_mode: Literal["focus", "all_cones", "calibration"] = "focus"
+        self.overlay_mode: Literal["focus", "shelf_heat", "all_cones", "calibration"] = "focus"
         self.focused_track_id: int | None = None
 
         self._qimage: QtGui.QImage | None = None
@@ -60,12 +61,18 @@ class F1VideoCanvas(QtWidgets.QWidget):
         self.update()
 
     def cycle_overlay_mode(self) -> str:
-        order: list[Literal["focus", "all_cones", "calibration"]] = ["focus", "all_cones", "calibration"]
+        order: list[Literal["focus", "shelf_heat", "all_cones", "calibration"]] = [
+            "focus",
+            "shelf_heat",
+            "all_cones",
+            "calibration",
+        ]
         nxt = order[(order.index(self.overlay_mode) + 1) % len(order)]
         self.overlay_mode = nxt
         self.update()
         labels = {
             "focus": "Overlays: Clean Focus",
+            "shelf_heat": "Overlays: Shelf Attention Heat",
             "all_cones": "Overlays: All Cones",
             "calibration": "Overlays: Shelf Geometry",
         }
@@ -200,9 +207,12 @@ class F1VideoCanvas(QtWidgets.QWidget):
         res = self._result
         scale = vrect.width() / max(self._frame_w, 1)
 
-        # 1. Optional Calibration Geometry (4-Corner Shelf Quad + Reach/Browse Floor Strips)
+        # 1. Optional Calibration Geometry or Cumulative Shelf Attention Heatmap
         if self.overlay_mode == "calibration" or self.tool_mode == "calibrate_shelf":
             self._draw_calibration_layers(painter, res, vrect)
+        elif self.overlay_mode == "shelf_heat":
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+            self._draw_shelf_attention_heatmap(painter, res, vrect, scale)
 
         # 2. Merchandise White Dots + Flat Circular Loading Rings
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
@@ -247,6 +257,97 @@ class F1VideoCanvas(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(QtGui.QColor(theme.ACCENT_CYAN), 1))
             painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
             painter.drawPolygon(poly)
+
+    def _draw_shelf_attention_heatmap(
+        self,
+        painter: QtGui.QPainter,
+        res: FrameProcessResult,
+        vrect: QtCore.QRectF,
+        scale: float,
+    ) -> None:
+        """Render Cactus-AI-style cumulative visual attention heatmap over the shelf plane & product slots."""
+        if res.shelf_quad_px is not None:
+            poly = QtGui.QPolygonF([self._px_to_canvas(p[0], p[1], vrect) for p in res.shelf_quad_px])
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.BORDER_HAIRLINE), 1))
+            painter.setBrush(QtGui.QColor(15, 17, 21, 95))
+            painter.drawPolygon(poly)
+
+        font = QtGui.QFont("Consolas", 8)
+        font.setBold(True)
+        painter.setFont(font)
+        fm = QtGui.QFontMetrics(font)
+
+        for dot in res.dots:
+            pt = self._px_to_canvas(dot.x_px, dot.y_px, vrect)
+            h_val = dot.heat_norm
+
+            if dot.total_dwell_s < 0.5 and dot.lookers_count == 0:
+                rgb = (100, 116, 139)   # Ignored / Cold Slate
+                outer_a, inner_a = 45, 85
+                lbl = f"{dot.total_dwell_s:.1f}s COLD"
+            elif h_val < 0.35:
+                rgb = (6, 182, 212)     # Low Notice Cyan
+                outer_a, inner_a = 55, 110
+                lbl = f"{dot.total_dwell_s:.1f}s • {dot.lookers_count}L"
+            elif h_val < 0.65:
+                rgb = (16, 185, 129)    # Moderate Dwell Emerald
+                outer_a, inner_a = 65, 128
+                lbl = f"{dot.total_dwell_s:.1f}s • {dot.lookers_count}L"
+            elif h_val < 0.85:
+                rgb = (245, 158, 11)    # Warm Attention Amber
+                outer_a, inner_a = 78, 145
+                lbl = f"{dot.total_dwell_s:.1f}s • {dot.lookers_count}L"
+            else:
+                rgb = (239, 68, 68)     # Hot Zone Coral Red
+                outer_a, inner_a = 90, 165
+                lbl = f"{dot.total_dwell_s:.1f}s • {dot.lookers_count}L"
+
+            outer_r = max(22.0, (28.0 + 18.0 * h_val) * scale)
+            inner_r = 0.56 * outer_r
+
+            painter.setPen(QtGui.QPen(QtGui.QColor(rgb[0], rgb[1], rgb[2], 170), 1))
+            painter.setBrush(QtGui.QColor(rgb[0], rgb[1], rgb[2], outer_a))
+            painter.drawEllipse(pt, outer_r, outer_r)
+
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(QtGui.QColor(rgb[0], rgb[1], rgb[2], inner_a))
+            painter.drawEllipse(pt, inner_r, inner_r)
+
+            # Flat telemetry pill below each product slot
+            tw = fm.horizontalAdvance(lbl) + 8
+            th = 14
+            pill = QtCore.QRectF(pt.x() - 0.5 * tw, pt.y() + max(13.0, 14.0 * scale), tw, th)
+            painter.fillRect(pill, QtGui.QColor("#161920"))
+            painter.setPen(QtGui.QPen(QtGui.QColor(rgb[0], rgb[1], rgb[2], 190), 1))
+            painter.drawRect(pill)
+            painter.setPen(
+                QtGui.QColor(
+                    theme.TEXT_MUTED
+                    if (dot.total_dwell_s < 0.5 and dot.lookers_count == 0)
+                    else theme.TEXT_PRIMARY
+                )
+            )
+            painter.drawText(pill, QtCore.Qt.AlignmentFlag.AlignCenter, lbl)
+
+        # Top-right flat thermal legend bar
+        leg_w, leg_h = 308, 22
+        leg_rect = QtCore.QRectF(max(vrect.left() + 8, vrect.right() - leg_w - 8), vrect.top() + 8, leg_w, leg_h)
+        painter.fillRect(leg_rect, QtGui.QColor("#161920"))
+        painter.setPen(QtGui.QPen(QtGui.QColor(theme.BORDER_HAIRLINE), 1))
+        painter.drawRect(leg_rect)
+        painter.setPen(QtGui.QColor(theme.TEXT_SECONDARY))
+        painter.drawText(
+            QtCore.QRectF(leg_rect.left() + 7, leg_rect.top(), 145, leg_h),
+            QtCore.Qt.AlignmentFlag.AlignVCenter,
+            "SHELF HEAT: COLD → HOT",
+        )
+        stops = ["#64748B", "#06B6D4", "#10B981", "#F59E0B", "#EF4444"]
+        sx = leg_rect.right() - (len(stops) * 26) - 6
+        for idx, hx in enumerate(stops):
+            sw = QtCore.QRectF(sx + idx * 26, leg_rect.top() + 5, 22, 12)
+            painter.fillRect(sw, QtGui.QColor(hx))
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.BORDER_HAIRLINE), 1))
+            painter.drawRect(sw)
 
     def _draw_white_dot_ring(
         self,
@@ -313,26 +414,19 @@ class F1VideoCanvas(QtWidgets.QWidget):
         alpha_fill = 46 if is_focused else 28
         alpha_line = 210 if is_focused else 130
 
-        if actor.gaze_mode == "SPOTLIGHT":
-            rx = actor.spotlight_rx_ry[0] * scale
-            ry = actor.spotlight_rx_ry[1] * scale
-            painter.setPen(QtGui.QPen(QtGui.QColor(6, 182, 212, alpha_line), 1.2))
-            painter.setBrush(QtGui.QColor(6, 182, 212, alpha_fill))
-            painter.drawEllipse(origin_c, rx, ry)
-        elif actor.gaze_mode == "CONE":
-            reach = actor.cone_reach_px * scale
-            pts = [origin_c]
-            a0 = actor.gaze_heading_rad - actor.cone_half_angle_rad
-            a1 = actor.gaze_heading_rad + actor.cone_half_angle_rad
-            steps = 12
-            for s in range(steps + 1):
-                ang = a0 + (a1 - a0) * (s / steps)
-                pts.append(
-                    QtCore.QPointF(origin_c.x() + reach * math.cos(ang), origin_c.y() + reach * math.sin(ang))
-                )
+        if actor.gaze_mode in ("SPOTLIGHT", "CONE"):
+            poly_px = build_3d_beam_polygon_px(
+                actor.gaze_origin_xy, actor.gaze_target_xy, actor.gaze_disk_r_px
+            )
+            pts = [self._px_to_canvas(px, py, vrect) for px, py in poly_px]
             painter.setPen(QtGui.QPen(QtGui.QColor(6, 182, 212, alpha_line), 1.2))
             painter.setBrush(QtGui.QColor(6, 182, 212, alpha_fill))
             painter.drawPolygon(QtGui.QPolygonF(pts))
+        elif actor.gaze_mode == "AWAY" and is_focused:
+            # Subtle dashed head indicator when facing camera lens (away from shelf)
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme.ACCENT_SLATE), 1, QtCore.Qt.PenStyle.DashLine))
+            painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(origin_c, 16.0 * scale, 16.0 * scale)
 
         # Draw pose keypoints & Virtual Palm markers when clicked in Focus Mode
         if is_focused:

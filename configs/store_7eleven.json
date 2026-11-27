@@ -18,20 +18,20 @@
       "f2_overhead_roi": [],
       "f1_quad_norm": [
         [
-          0.14,
-          0.12
+          0.13159824046920823,
+          0.658357771260997
         ],
         [
-          0.82,
-          0.14
+          0.8266129032258065,
+          0.6510263929618768
         ],
         [
-          0.83,
-          0.68
+          0.8585043988269795,
+          0.9736070381231672
         ],
         [
-          0.13,
-          0.69
+          0.11950146627565984,
+          0.9530791788856305
         ]
       ],
       "f1_reach_band_norm": []
@@ -39,120 +39,29 @@
   ],
   "goods_dots": [
     {
-      "dot_id": "d_slurpee_cup",
+      "dot_id": "auto_dot_1795785415_0",
       "shelf_id": "shelf_a",
-      "name": "7-Select Iced Coffee 240ml",
-      "x_norm": 0.23,
-      "y_norm": 0.28,
+      "name": "Shelf Item #1",
+      "x_norm": 0.6302083492279053,
+      "y_norm": 0.27355325486924914,
       "grab_radius_cm": 12.0,
       "tags": {
-        "category": "Beverage",
-        "visual_cue": "Bright Red Pack",
-        "placement_promo": "Eye-Level + Promo Tag"
+        "category": "Detected SKU",
+        "visual_cue": "Auto-Detected",
+        "placement_promo": "Top-Reach"
       }
     },
     {
-      "dot_id": "d_milo_can",
+      "dot_id": "auto_dot_1795785415_2",
       "shelf_id": "shelf_a",
-      "name": "Milo Original Can 240ml",
-      "x_norm": 0.36,
-      "y_norm": 0.28,
+      "name": "Shelf Item #3",
+      "x_norm": 0.3598958492279053,
+      "y_norm": 0.26429398854573566,
       "grab_radius_cm": 12.0,
       "tags": {
-        "category": "Beverage",
-        "visual_cue": "Signature Green",
-        "placement_promo": "Eye-Level"
-      }
-    },
-    {
-      "dot_id": "d_100plus",
-      "shelf_id": "shelf_a",
-      "name": "100Plus Isotonic 500ml",
-      "x_norm": 0.49,
-      "y_norm": 0.29,
-      "grab_radius_cm": 12.0,
-      "tags": {
-        "category": "Beverage",
-        "visual_cue": "High-Contrast Blue",
-        "placement_promo": "Eye-Level"
-      }
-    },
-    {
-      "dot_id": "d_lays_spicy",
-      "shelf_id": "shelf_a",
-      "name": "Lay's Hot & Spicy Chips",
-      "x_norm": 0.63,
-      "y_norm": 0.29,
-      "grab_radius_cm": 12.0,
-      "tags": {
-        "category": "Snack",
-        "visual_cue": "Bright Red Pack",
-        "placement_promo": "Eye-Level + Promo Tag"
-      }
-    },
-    {
-      "dot_id": "d_oreo_roll",
-      "shelf_id": "shelf_a",
-      "name": "Oreo Vanilla Roll 133g",
-      "x_norm": 0.25,
-      "y_norm": 0.45,
-      "grab_radius_cm": 12.0,
-      "tags": {
-        "category": "Snack",
-        "visual_cue": "High-Contrast Blue",
-        "placement_promo": "Waist-Level"
-      }
-    },
-    {
-      "dot_id": "d_maggi_cup",
-      "shelf_id": "shelf_a",
-      "name": "Maggi Hot Cup Kari",
-      "x_norm": 0.41,
-      "y_norm": 0.45,
-      "grab_radius_cm": 12.0,
-      "tags": {
-        "category": "Instant Food",
-        "visual_cue": "High-Contrast Yellow",
-        "placement_promo": "Waist-Level + Promo Tag"
-      }
-    },
-    {
-      "dot_id": "d_kitkat_chunky",
-      "shelf_id": "shelf_a",
-      "name": "KitKat Chunky Twin",
-      "x_norm": 0.57,
-      "y_norm": 0.46,
-      "grab_radius_cm": 12.0,
-      "tags": {
-        "category": "Snack",
-        "visual_cue": "Bright Red Pack",
-        "placement_promo": "Waist-Level"
-      }
-    },
-    {
-      "dot_id": "d_mineral_15l",
-      "shelf_id": "shelf_a",
-      "name": "Spritzer Mineral Water 1.5L",
-      "x_norm": 0.33,
-      "y_norm": 0.6,
-      "grab_radius_cm": 12.0,
-      "tags": {
-        "category": "Beverage",
-        "visual_cue": "Minimalist Clear",
-        "placement_promo": "Bottom-Shelf"
-      }
-    },
-    {
-      "dot_id": "d_tissue_pack",
-      "shelf_id": "shelf_a",
-      "name": "Premier Pocket Tissue 4s",
-      "x_norm": 0.54,
-      "y_norm": 0.6,
-      "grab_radius_cm": 12.0,
-      "tags": {
-        "category": "Personal Care",
-        "visual_cue": "Minimalist Clear",
-        "placement_promo": "Bottom-Shelf"
+        "category": "Detected SKU",
+        "visual_cue": "Auto-Detected",
+        "placement_promo": "Top-Reach"
       }
     }
   ],
@@ -211,10 +120,62 @@
       48,
       49
     ],
-    "uniform_hsv_histograms": [],
+    "uniform_hsv_histograms": [
+      [
+        0.07056707888841629,
+        0.4568895399570465,
+        0.1389039307832718,
+        0.02783326245844364,
+        0.012386796064674854,
+        0.020770207047462463,
+        0.00007617435767315328,
+        0.000025391451345058158,
+        4.231908405927243e-6,
+        4.231908405927243e-6,
+        0.0,
+        0.0007448159158229828,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.00019466779485810548,
+        0.0070588234812021255,
+        0.14668641984462738,
+        0.023567499592900276,
+        0.008425730280578136,
+        0.0002962336002383381,
+        0.0016250528860837221,
+        0.008878543972969055,
+        0.0239906907081604,
+        0.015882352367043495,
+        0.01880660094320774,
+        0.0009818028192967176,
+        0.0008929327013902366,
+        0.0002877697697840631,
+        0.0001311891683144495,
+        0.00007194244244601578,
+        0.0005586119368672371,
+        0.0018408802570775151,
+        0.0007871349807828665,
+        0.001735082478262484,
+        0.0042742276564240456,
+        0.004278459586203098,
+        0.0005416842759586871
+      ]
+    ],
     "uniform_rgb_swatches": [
       "#15803D",
-      "#EA580C"
+      "#EA580C",
+      "#544748"
     ],
     "similarity_threshold": 0.6
   },

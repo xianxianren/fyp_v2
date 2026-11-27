@@ -199,3 +199,97 @@ def compute_spotlight_dot_weights(
     weights = np.where(inside, 1.0 - 0.45 * np.sqrt(np.clip(r2, 0.0, 1.0)), 0.0)
     return weights.astype(np.float32)
 
+
+def project_3d_gaze_beam(
+    origin_xy: tuple[float, float],
+    gaze_xyz: tuple[float, float, float],
+    half_angle_rad: float,
+    reach_px: float,
+    min_spot_r_px: float,
+) -> tuple[tuple[float, float], float, float]:
+    """Project a 3D Vision Cone `(gx, gy, gz)` onto 2D `(target_center_xy, disk_radius_px, z_gain)`.
+
+    As `|gz| -> 1` (turning into the Z-axis), `target_center_xy` foreshortens smoothly toward
+    `origin_xy`, morphing the 2D tangent cone seamlessly into a centered circular spotlight.
+    """
+    gx, gy, gz = gaze_xyz
+    z_gain = float(np.clip((gz + 0.85) / 0.85, 0.35, 1.0)) if gz < 0.0 else 1.0
+    axial_len = max(reach_px, 20.0) * math.cos(max(half_angle_rad, 0.05)) * (0.55 + 0.45 * z_gain)
+    tx = origin_xy[0] + axial_len * gx
+    ty = origin_xy[1] + axial_len * gy
+    base_r = max(reach_px * math.sin(max(half_angle_rad, 0.08)), min_spot_r_px)
+    disk_r = base_r * (0.78 + 0.22 * max(0.0, gz))
+    return ((tx, ty), float(disk_r), z_gain)
+
+
+def build_3d_beam_polygon_px(
+    origin_xy: tuple[float, float],
+    target_xy: tuple[float, float],
+    disk_r_px: float,
+) -> list[tuple[float, float]]:
+    """Build exact 2D convex-hull polygon of `{origin_xy} U Disk(target_xy, disk_r_px)`."""
+    ox, oy = origin_xy
+    cx, cy = target_xy
+    r = max(disk_r_px, 6.0)
+    dx, dy = cx - ox, cy - oy
+    d = math.hypot(dx, dy)
+
+    # Apex lies inside projected disk (facing directly along +Z into shelf) -> pure circle
+    if d <= r + 1.0:
+        steps = 24
+        return [
+            (cx + r * math.cos(2.0 * math.pi * i / steps), cy + r * math.sin(2.0 * math.pi * i / steps))
+            for i in range(steps)
+        ]
+
+    # Tangent cone from origin wrapping smoothly around far cap of Disk(target_xy, r)
+    theta_oc = math.atan2(dy, dx)
+    beta = math.asin(max(-1.0, min(1.0, r / d)))
+    a_start = theta_oc - (0.5 * math.pi + beta)
+    a_end = theta_oc + (0.5 * math.pi + beta)
+    arc_steps = 16
+    pts: list[tuple[float, float]] = [(ox, oy)]
+    for i in range(arc_steps + 1):
+        ang = a_start + (a_end - a_start) * (i / arc_steps)
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return pts
+
+
+def compute_3d_beam_dot_weights(
+    origin_xy: tuple[float, float],
+    target_xy: tuple[float, float],
+    disk_r_px: float,
+    z_gain: float,
+    dots_xy: np.ndarray,
+) -> np.ndarray:
+    """Vectorized coverage weights in [0.0, 1.0] for the projected 3D cone hull `{O} U Disk(C, r)`."""
+    if len(dots_xy) == 0 or z_gain <= 0.0:
+        return np.zeros((len(dots_xy),), dtype=np.float32)
+
+    r = max(disk_r_px, 6.0)
+    c_arr = np.array(target_xy, dtype=np.float32)
+    dist_c = np.linalg.norm(dots_xy - c_arr, axis=1)
+    in_disk = dist_c <= r
+    w_disk = np.where(in_disk, 1.0 - 0.45 * np.clip(dist_c / r, 0.0, 1.0), 0.0)
+
+    ox, oy = origin_xy
+    dx, dy = target_xy[0] - ox, target_xy[1] - oy
+    d = math.hypot(dx, dy)
+    if d <= r + 1.0:
+        return (w_disk * z_gain).astype(np.float32)
+
+    ux, uy = dx / d, dy / d
+    rel = dots_xy - np.array(origin_xy, dtype=np.float32)
+    axial = rel[:, 0] * ux + rel[:, 1] * uy
+    lateral = np.abs(-rel[:, 0] * uy + rel[:, 1] * ux)
+
+    sin_b = min(0.999, r / d)
+    tan_b = sin_b / math.sqrt(max(1.0 - sin_b * sin_b, 1e-5))
+    a_max = d - r * sin_b
+    half_w = np.maximum(axial * tan_b, 1e-4)
+
+    in_trunk = (axial >= 3.0) & (axial <= a_max) & (lateral <= half_w)
+    w_trunk = np.where(in_trunk, 1.0 - 0.50 * np.clip(lateral / half_w, 0.0, 1.0), 0.0)
+    weights = np.maximum(w_disk, w_trunk) * z_gain
+    return weights.astype(np.float32)
+
