@@ -1,0 +1,8 @@
+# Ultralytics YOLO configuration for Function 1 Shelf Item Slot Detector (SKU-110K)
+path: c:/Users/User/Desktop/fyp/v2/datasets/f1_sku110k
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: merchandise_item

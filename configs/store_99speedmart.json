@@ -1,0 +1,230 @@
+{
+  "schema_version": "2.1",
+  "store_id": "store_99sm_01",
+  "store_name": "99 Speedmart Taman Connaught #118",
+  "preset_brand": "99 Speedmart",
+  "shelves": [
+    {
+      "shelf_id": "shelf_a",
+      "name": "Aisle 1 — Main Gondola Rack",
+      "width_cm": 160.0,
+      "height_cm": 180.0,
+      "floorplan_rect": [
+        120.0,
+        80.0,
+        180.0,
+        48.0
+      ],
+      "f2_overhead_roi": [],
+      "f1_quad_norm": [
+        [
+          0.14,
+          0.12
+        ],
+        [
+          0.82,
+          0.14
+        ],
+        [
+          0.83,
+          0.68
+        ],
+        [
+          0.13,
+          0.69
+        ]
+      ],
+      "f1_reach_band_norm": []
+    }
+  ],
+  "goods_dots": [
+    {
+      "dot_id": "d_milo_1kg",
+      "shelf_id": "shelf_a",
+      "name": "Milo Activ-Go Pouch 1kg",
+      "x_norm": 0.24,
+      "y_norm": 0.29,
+      "grab_radius_cm": 12.0,
+      "tags": {
+        "category": "Beverage",
+        "visual_cue": "Signature Green",
+        "placement_promo": "Eye-Level + Promo Tag"
+      }
+    },
+    {
+      "dot_id": "d_nescafe_refill",
+      "shelf_id": "shelf_a",
+      "name": "Nescafe Classic Refill 200g",
+      "x_norm": 0.39,
+      "y_norm": 0.29,
+      "grab_radius_cm": 12.0,
+      "tags": {
+        "category": "Beverage",
+        "visual_cue": "Bright Red Pack",
+        "placement_promo": "Eye-Level"
+      }
+    },
+    {
+      "dot_id": "d_maggi_5pack",
+      "shelf_id": "shelf_a",
+      "name": "Maggi Kari 5-Pack Bundle",
+      "x_norm": 0.55,
+      "y_norm": 0.29,
+      "grab_radius_cm": 12.0,
+      "tags": {
+        "category": "Instant Food",
+        "visual_cue": "Bright Red Pack",
+        "placement_promo": "Eye-Level + Promo Tag"
+      }
+    },
+    {
+      "dot_id": "d_indomie_5pack",
+      "shelf_id": "shelf_a",
+      "name": "Indomie Mi Goreng 5-Pack",
+      "x_norm": 0.7,
+      "y_norm": 0.3,
+      "grab_radius_cm": 12.0,
+      "tags": {
+        "category": "Instant Food",
+        "visual_cue": "High-Contrast Yellow",
+        "placement_promo": "Eye-Level"
+      }
+    },
+    {
+      "dot_id": "d_hup_seng",
+      "shelf_id": "shelf_a",
+      "name": "Hup Seng Cream Crackers 428g",
+      "x_norm": 0.28,
+      "y_norm": 0.46,
+      "grab_radius_cm": 12.0,
+      "tags": {
+        "category": "Snack",
+        "visual_cue": "High-Contrast Yellow",
+        "placement_promo": "Waist-Level"
+      }
+    },
+    {
+      "dot_id": "d_sardine_can",
+      "shelf_id": "shelf_a",
+      "name": "Ayam Brand Sardines 425g",
+      "x_norm": 0.46,
+      "y_norm": 0.46,
+      "grab_radius_cm": 12.0,
+      "tags": {
+        "category": "Canned Food",
+        "visual_cue": "Bright Red Pack",
+        "placement_promo": "Waist-Level + Promo Tag"
+      }
+    },
+    {
+      "dot_id": "d_cooking_oil",
+      "shelf_id": "shelf_a",
+      "name": "Buruh Cooking Oil 5kg",
+      "x_norm": 0.35,
+      "y_norm": 0.61,
+      "grab_radius_cm": 12.0,
+      "tags": {
+        "category": "Household",
+        "visual_cue": "High-Contrast Yellow",
+        "placement_promo": "Bottom-Shelf"
+      }
+    },
+    {
+      "dot_id": "d_rice_5kg",
+      "shelf_id": "shelf_a",
+      "name": "Cap Rambutan Rice 5kg",
+      "x_norm": 0.58,
+      "y_norm": 0.61,
+      "grab_radius_cm": 12.0,
+      "tags": {
+        "category": "Household",
+        "visual_cue": "High-Contrast Blue",
+        "placement_promo": "Bottom-Shelf"
+      }
+    }
+  ],
+  "staff_profile": {
+    "aruco_enabled": true,
+    "aruco_dict_name": "DICT_4X4_50",
+    "valid_aruco_ids": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49
+    ],
+    "uniform_hsv_histograms": [],
+    "uniform_rgb_swatches": [
+      "#0D9488",
+      "#1E40AF"
+    ],
+    "similarity_threshold": 0.6
+  },
+  "cameras": [
+    {
+      "camera_id": "cam_f1_01",
+      "name": "CAM-01 Shelf Aisle Front",
+      "role": "f1_shelf",
+      "source": "synthetic://aisle_demo",
+      "linked_shelf_ids": [
+        "shelf_a"
+      ]
+    }
+  ],
+  "f1_params": {
+    "pose_conf": 0.25,
+    "kp_conf": 0.2,
+    "vision_reach_px": 250.0,
+    "cone_half_angle_deg": 28.0,
+    "stop_look_vel_px_s": 65.0,
+    "ring_fill_duration_s": 5.0,
+    "decay_ratio": 0.45,
+    "max_det": 25,
+    "track_max_age_s": 3.0
+  }
+}

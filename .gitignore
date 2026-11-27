@@ -1,0 +1,37 @@
+# Python / Virtualenv / Build / Test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+*.spec
+.vscode/
+.idea/
+
+# Exclude all dataset raw files, images, labels, CSV annotations, caches & archives
+datasets/**/*.jpg
+datasets/**/*.jpeg
+datasets/**/*.png
+datasets/**/*.bmp
+datasets/**/*.webp
+datasets/**/*.mp4
+datasets/**/*.avi
+datasets/**/*.mov
+datasets/**/*.mkv
+datasets/**/*.csv
+datasets/**/*.txt
+datasets/**/*.cache
+datasets/**/*.tar
+datasets/**/*.tar.gz
+datasets/**/*.zip
+datasets/**/*.parquet
+SKU110K_fixed/
+
+# Exclude duplicate intermediate checkpoints & user report exports
+runs/**/weights/*.pt
+exports/*.csv
+exports/*.png
+*.tmp
